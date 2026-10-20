@@ -240,6 +240,34 @@ def test_schedule_signature_changes_when_a_one_time_run_finishes(
     assert task.id not in [t["id"] for t in after["tasks"]]
 
 
+@pytest.mark.parametrize("page_kind", ["schedule", "inbox", "task", "run"])
+def test_favicon_marks_unread_notifications_on_every_page(
+        client, store, make_task, page_kind):
+    task = make_task()
+    run_id = store.claim_run(task.id, config.utcnow())
+    route = {"schedule": "/", "inbox": "/inbox",
+             "task": f"/tasks/{task.id}", "run": f"/runs/{run_id}"}[page_kind]
+    assert 'href="/static/favicon.svg"' in client.get(route, headers=SAME_SITE).text
+    core.notify(store, task.id, None, "unread")
+    assert 'href="/static/favicon-unread.svg"' in client.get(route, headers=SAME_SITE).text
+    store.mark_all_read(config.utcnow())
+    assert 'href="/static/favicon.svg"' in client.get(route, headers=SAME_SITE).text
+
+
+def test_inbox_indicator_count_tracks_read_and_delete(client, store, make_task):
+    task = make_task()
+    core.notify(store, task.id, None, "first")
+    core.notify(store, task.id, None, "second")
+    reply = client.get("/api/inbox-state", headers=SAME_SITE)
+    assert reply.json() == {"unread": 2}
+    assert reply.headers["cache-control"] == "no-store"
+    notes = store.list_notifications()
+    store.mark_read(notes[0].id, config.utcnow())
+    assert client.get("/api/inbox-state", headers=SAME_SITE).json() == {"unread": 1}
+    store.delete_notification(notes[1].id)
+    assert client.get("/api/inbox-state", headers=SAME_SITE).json() == {"unread": 0}
+
+
 def test_health_reports_a_missing_tick(client, cfg, store):
     """Before the first tick there is nothing to compare against, and that is
     not the same as the scheduler being broken."""

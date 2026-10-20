@@ -325,6 +325,12 @@ run succeeds and they have no next run. Use **Show completed** to include them.
 Running and unsuccessful tasks stay visible, as do recurring and never-run
 tasks. Hiding a task keeps its detail page, history and notifications.
 
+A red dot on the browser tab's favicon means the inbox has unread
+notifications. It clears when they are read or deleted. Every open page checks
+the inbox every 15 seconds, including background tabs, and checks immediately
+when brought forward. Browser timer throttling can delay background updates.
+The indicator updates without reloading the page or interrupting edits.
+
 It also writes. Everything the CLI can do to a task, the interface can do:
 add one, edit its prompt and schedule, enable and disable it, delete it, and
 run it now. The inbox can be marked read, one notification at a time or all of

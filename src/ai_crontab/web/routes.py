@@ -86,6 +86,15 @@ def inbox(request: Request):
         })
 
 
+@router.get("/api/inbox-state")
+def inbox_state(request: Request):
+    """The tab indicator keeps polling even when the page itself is idle."""
+    cfg = load_config(request)
+    with core.open_store(cfg) as store:
+        unread = store.unread_count()
+    return JSONResponse({"unread": unread}, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/state")
 def api_state(request: Request):
     """The schedule page as JSON, for the poll that keeps it current.

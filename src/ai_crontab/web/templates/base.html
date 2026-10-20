@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}ai-crontab{% endblock %}</title>
+  <link id="favicon" rel="icon" href="/static/favicon{{ '-unread' if unread else '' }}.svg" type="image/svg+xml" sizes="any">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -19,5 +20,6 @@
 </main>
 <script src="/static/app.js"></script>
 <script src="/static/live.js"></script>
+<script src="/static/inbox.js"></script>
 </body>
 </html>

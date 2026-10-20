@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from ai_crontab import core
+from ai_crontab import config, core
 
 websockets_sync = pytest.importorskip("websockets.sync.client",
                                       reason="the DevTools client needs websockets")
@@ -285,3 +285,28 @@ def test_marking_one_notification_read_clears_it(page, served, store, make_task)
     assert not store.get_notification(note).is_unread
     assert "read me" not in page.evaluate("document.body.textContent")
     assert page.evaluate("document.getElementById('flash').textContent") == "marked read"
+
+
+def test_inbox_favicon_updates_in_background_without_losing_edits(
+        page, served, store, make_task):
+    task = make_task(name="tab-indicator")
+    page.visit(f"{served}/tasks/{task.id}")
+    page.evaluate("""(() => {
+      document.querySelector('details.form').open = true;
+      document.querySelector('textarea[name=prompt]').value = 'unsaved edit';
+      Object.defineProperty(document, 'hidden', {get: () => true});
+    })()""")
+    page.stamp()
+
+    def favicon():
+        return page.evaluate("document.getElementById('favicon').getAttribute('href')")
+
+    assert favicon() == "/static/favicon.svg"
+    core.notify(store, task.id, None, "new inbox entry")
+    wait_until(lambda: favicon() == "/static/favicon-unread.svg",
+               "the hidden tab's unread indicator", 25)
+    store.mark_all_read(config.utcnow())
+    wait_until(lambda: favicon() == "/static/favicon.svg",
+               "the hidden tab's indicator to clear", 25)
+    assert page.stamp_survived()
+    assert page.evaluate("document.querySelector('textarea[name=prompt]').value") == "unsaved edit"
