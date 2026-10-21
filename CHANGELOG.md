@@ -8,9 +8,10 @@ Notable changes per release. The version at the top of a section is the one
 - **Added:** a clock-and-sparkle favicon on every web page, with a red dot
   for unread inbox notifications that updates on open and background tabs.
 
-- **Changed:** the Schedule tab hides completed one-time tasks by default.
-  “Show completed” includes them again; running and unsuccessful tasks remain
-  visible, and history and notifications are retained.
+- **Changed:** the Schedule tab hides disabled tasks and completed one-time
+  tasks by default. “Show inactive” includes both groups again. Enabled running
+  and unsuccessful tasks, and all active runs, remain visible; history and
+  notifications are retained.
 
 - **Fixed:** a write in the web interface left the page showing what it showed
   before. Most writes send the browser back to the page the form was on — an

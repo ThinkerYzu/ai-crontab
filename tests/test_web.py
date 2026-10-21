@@ -183,10 +183,12 @@ def test_dashboard_says_when_there_is_nothing(client):
     assert "No tasks" in client.get("/", headers=SAME_SITE).text
 
 
+@pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("state", ["ok", "active", "failed", "timeout", "lost", None])
-def test_schedule_hides_only_successful_completed_one_time_tasks(
-        client, store, make_task, soon, state):
+def test_schedule_hides_inactive_one_time_tasks(
+        client, store, make_task, soon, state, enabled):
     task = make_task(name="one-time-probe", schedule=soon)
+    task.enabled = enabled
     task.next_run = None
     store.update_task(task)
     if state is not None:
@@ -196,34 +198,67 @@ def test_schedule_hides_only_successful_completed_one_time_tasks(
 
     page = client.get("/", headers=SAME_SITE).text
     poll = client.get("/api/state", headers=SAME_SITE).json()
-    assert (task.name in page) == (state != "ok")
-    assert (task.id in [t["id"] for t in poll["tasks"]]) == (state != "ok")
+    assert (task.name in page) == (enabled and state != "ok")
+    assert (task.id in [t["id"] for t in poll["tasks"]]) == (enabled and state != "ok")
     assert f'data-signature="{poll["signature"]}"' in page
-    assert 'href="/?completed=1">Show completed</a>' in page
+    if state == "active":
+        assert run_id in page
+        assert run_id in [r["run"] for r in poll["active"]]
+    assert 'href="/?inactive=1">Show inactive</a>' in page
 
-    page_all = client.get("/?completed=1", headers=SAME_SITE).text
-    poll_all = client.get("/api/state?completed=1", headers=SAME_SITE).json()
+    page_all = client.get("/?inactive=1", headers=SAME_SITE).text
+    poll_all = client.get("/api/state?inactive=1", headers=SAME_SITE).json()
     assert task.name in page_all
     assert task.id in [t["id"] for t in poll_all["tasks"]]
     assert f'data-signature="{poll_all["signature"]}"' in page_all
-    assert 'data-poll="/api/state?completed=1"' in page_all
-    assert 'href="/">Hide completed</a>' in page_all
+    assert 'data-poll="/api/state?inactive=1"' in page_all
+    assert 'href="/">Hide inactive</a>' in page_all
     assert client.get(f"/tasks/{task.id}", headers=SAME_SITE).status_code == 200
 
 
 def test_successful_recurring_and_pending_one_time_tasks_remain_visible(
         client, store, make_task, soon):
     recurring = make_task(name="recurring")
-    disabled = make_task(name="paused")
-    disabled.enabled = False
-    disabled.next_run = None
-    store.update_task(disabled)
     pending = make_task(name="pending", schedule=soon)
-    for task in (recurring, disabled, pending):
+    for task in (recurring, pending):
         run_id = store.claim_run(task.id, config.utcnow())
         store.finish_run(run_id, "ok", config.utcnow())
     page = client.get("/", headers=SAME_SITE).text
-    assert all(task.name in page for task in (recurring, disabled, pending))
+    assert all(task.name in page for task in (recurring, pending))
+
+
+@pytest.mark.parametrize("state", ["ok", "active", "failed", "timeout", "lost", None])
+def test_disabled_recurring_task_visibility_and_reenable(
+        client, store, cfg, make_task, state):
+    task = make_task(name="paused-recurring")
+    if state is not None:
+        run_id = store.claim_run(task.id, config.utcnow())
+        if state != "active":
+            store.finish_run(run_id, state, config.utcnow())
+    before = client.get("/api/state", headers=SAME_SITE).json()
+    core.modify_task(store, cfg, task.id, enabled=False)
+    page = client.get("/", headers=SAME_SITE).text
+    hidden = client.get("/api/state", headers=SAME_SITE).json()
+    assert task.name not in page
+    assert task.id not in [t["id"] for t in hidden["tasks"]]
+    assert hidden["signature"] != before["signature"]
+    assert f'data-signature="{hidden["signature"]}"' in page
+    if state == "active":
+        assert run_id in page
+        assert run_id in [r["run"] for r in hidden["active"]]
+    for query in ("inactive=1", "completed=1"):
+        page_all = client.get(f"/?{query}", headers=SAME_SITE).text
+        poll_all = client.get(f"/api/state?{query}", headers=SAME_SITE).json()
+        assert task.name in page_all
+        assert task.id in [t["id"] for t in poll_all["tasks"]]
+        assert f'data-signature="{poll_all["signature"]}"' in page_all
+        assert 'data-poll="/api/state?inactive=1"' in page_all
+    assert client.get(f"/tasks/{task.id}", headers=SAME_SITE).status_code == 200
+    core.modify_task(store, cfg, task.id, enabled=True)
+    enabled = client.get("/api/state", headers=SAME_SITE).json()
+    assert task.id in [t["id"] for t in enabled["tasks"]]
+    assert enabled["signature"] != hidden["signature"]
+    assert task.name in client.get("/", headers=SAME_SITE).text
 
 
 def test_schedule_signature_changes_when_a_one_time_run_finishes(

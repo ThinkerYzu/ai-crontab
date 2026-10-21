@@ -320,10 +320,12 @@ and a page per run rendering that run's transcript as turns, with the tool
 calls, their results, and what it cost. Reading a transcript is the thing the
 command line does badly, and it is most of why the interface exists.
 
-The Schedule tab hides completed one-time tasks by default once their latest
-run succeeds and they have no next run. Use **Show completed** to include them.
-Running and unsuccessful tasks stay visible, as do recurring and never-run
-tasks. Hiding a task keeps its detail page, history and notifications.
+The Schedule tab hides disabled tasks and completed one-time tasks by default.
+A one-time task is completed when its latest run succeeds and it has no next
+run. Use **Show inactive** to include both groups again, for example to
+re-enable a disabled task. Enabled running, unsuccessful, recurring and
+never-run tasks stay visible. Active runs remain visible even if their task
+is disabled. Hiding a task keeps its detail page, history and notifications.
 
 A red dot on the browser tab's favicon means the inbox has unread
 notifications. It clears when they are read or deleted. Every open page checks

@@ -35,7 +35,9 @@ def dashboard(request: Request):
     cfg = load_config(request)
     with core.open_store(cfg) as store:
         state = _schedule_state(
-            store, cfg, show_completed=request.query_params.get("completed") == "1")
+            store, cfg,
+            show_inactive=(request.query_params.get("inactive") == "1"
+                           or request.query_params.get("completed") == "1"))
         return _render(request, "dashboard.html", cfg,
                        {**state, "signature": _signature(state)})
 
@@ -108,7 +110,9 @@ def api_state(request: Request):
     cfg = load_config(request)
     with core.open_store(cfg) as store:
         state = _schedule_state(
-            store, cfg, show_completed=request.query_params.get("completed") == "1")
+            store, cfg,
+            show_inactive=(request.query_params.get("inactive") == "1"
+                           or request.query_params.get("completed") == "1"))
         return JSONResponse({
             "signature": _signature(state),
             "unread": state["unread"],
@@ -172,7 +176,7 @@ def run_rows(request: Request, run_id: str, start: int = 0):
     })
 
 
-def _schedule_state(store, cfg, show_completed=False):
+def _schedule_state(store, cfg, show_inactive=False):
     """Everything the schedule page shows, gathered once.
 
     The page is rendered from this and `/api/state` serialises it, so the poll
@@ -181,15 +185,15 @@ def _schedule_state(store, cfg, show_completed=False):
     is how a live view starts contradicting the page under it.
     """
     tasks = [_task_view(store, cfg, t) for t in store.list_tasks()]
-    if not show_completed:
-        tasks = [v for v in tasks if not (
+    if not show_inactive:
+        tasks = [v for v in tasks if v["task"].enabled and not (
             v["task"].schedule_kind == ONCE
             and v["task"].next_run is None
             and v["last_run"] is not None
             and v["last_run"]["run"].state == OK
         )]
     return {
-        "show_completed": show_completed,
+        "show_inactive": show_inactive,
         "tasks": tasks,
         "active": store.active_runs(),
         "unread": store.unread_count(),
