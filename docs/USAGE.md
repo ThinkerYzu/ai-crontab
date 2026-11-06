@@ -6,6 +6,7 @@ an agent calls back through, and how to check a running installation.
 
 - [Setting up](#setting-up)
 - [Managing tasks](#managing-tasks)
+- [Inline Bash tasks](#inline-bash-tasks)
 - [The inbox](#the-inbox)
 - [Writing a task prompt](#writing-a-task-prompt)
 - [The handoff](#the-handoff)
@@ -93,10 +94,10 @@ Every command that names a task accepts either its id (`t_279c79`) or its name
 
 | Command | What it does |
 |---------|--------------|
-| `add` | Create a task. Needs `--name`, `--prompt`, `--schedule` |
+| `add` | Create a task. Needs `--name`, `--schedule`, and an agent prompt or script definition |
 | `list` | Every task, with its schedule and next run |
 | `show <task>` | One task in full, including its prompt |
-| `modify <task>` | Change any of `--name`, `--prompt`, `--schedule`, `--dir`, `--time-limit` |
+| `modify <task>` | Change any of `--name`, `--prompt`, `--schedule`, `--dir`, `--time-limit`, `--kind`, `--script` |
 | `remove <task>` | Delete the task and everything it kept |
 | `disable <task>` | Stop it running, without deleting it |
 | `enable <task>` | Put it back on its schedule |
@@ -380,7 +381,7 @@ would remove the one thing that makes that true.
 | `claude_bin` | `"claude"` | The agent binary. Set this absolute |
 | `run_path` | `"/usr/local/bin:/usr/bin:/bin"` | The `PATH` every run gets |
 | `model` | unset | Passed as `--model`. Unset means `claude` chooses |
-| `time_limit_sec` | `600` | How long a run gets, unless the task sets its own |
+| `time_limit_sec` | `600` | Agent budget in seconds, unless the task sets its own; `0` means unlimited. Scripts always get a separate 600 seconds |
 | `warn_before_sec` | `60` | How long before the limit the wrap-up warning is sent |
 | `grace_sec` | `5` | How long after the limit before the process group is killed |
 | `max_concurrent_runs` | `4` | Ceiling on runs in flight across all tasks |
@@ -513,3 +514,106 @@ ai-crontab provides, because `--mcp-config` adds to your existing `claude`
 configuration rather than replacing it. That is what lets a task use MCP
 servers you have already set up, and it also means a task pays for the tool
 schemas of servers it never uses.
+
+
+## Inline Bash tasks
+
+Existing commands and Python/MCP calls work unchanged. New optional fields are
+`kind` (`agent`, the default; `script`; or `script_agent`) and `script` (inline
+Bash source). Existing argument order is preserved. Modify calls leave fields
+you omit alone. A script-only Python/MCP task uses `prompt=""`; the CLI and web
+form allow leaving out the script-only prompt.
+
+```bash
+# A script-only check. No stdout means finish without notification or agent.
+ai-crontab add --name local-check --schedule '@daily' --kind script \
+  --script 'test -f /tmp/ready || exit 1'
+
+# The script can finish quietly or invoke the configured agent prompt.
+ai-crontab add --name assess-changes --schedule '@daily' --kind script_agent \
+  --dir /path/to/watch \
+  --prompt 'Assess the changed items in the script data. Notify only if needed.' \
+  --script "$(cat <<'BASH'
+if [[ -s changes.json ]]; then
+  printf '%s\n' '{"version":1,"action":"run_agent","reason":"Changes found","data":{"file":"changes.json"}}'
+fi
+BASH
+)"
+```
+
+Scripts run with `/bin/bash --noprofile --norc -c`, in the task working
+directory, with closed stdin and the normal scheduler environment. The
+`AI_CRONTAB_ROOT`, `AI_CRONTAB_TASK_ID` and `AI_CRONTAB_RUN_ID` environment
+variables identify the run. There is no login-shell startup. Script code runs
+with your local execution authority, just as agent prompts do.
+
+Each script has a fixed **600-second budget**. `--time-limit` continues to mean
+the agent's budget; it starts after the script and may be zero for unlimited
+agent execution. The script budget remains 600 seconds even then. The whole
+run holds one overlap lock and concurrency slot; both stages have their process
+groups cleaned up when they end.
+
+### Version 1 output contract
+
+Stdout must be UTF-8, at most **16 KiB (16,384 bytes)**, including whitespace.
+Empty or whitespace-only stdout is shorthand for successful `finish`, without
+a notification or an agent. Otherwise, emit exactly one JSON object:
+
+| Field | Meaning |
+|-------|---------|
+| `version` | Required integer `1` |
+| `action` | Required `finish`, `disable`, or `run_agent` |
+| `reason` | Required nonempty string explaining the decision |
+| `notification` | Optional for `finish` and `disable` only |
+| `data` | Required for `run_agent`, forbidden for other actions; any JSON value |
+
+Unknown fields, duplicate keys, invalid UTF-8 and nonstandard/nonfinite JSON
+numbers are rejected. The entire result is validated before any effects.
+`run_agent` is invalid for a script-only task. A combined task may finish or
+disable without starting its agent.
+
+```json
+{
+  "version": 1,
+  "action": "disable",
+  "reason": "The watched build passed",
+  "notification": {
+    "title": "Build passed",
+    "body": "The watch is now disabled.",
+    "priority": "normal"
+  }
+}
+```
+
+Notification fields match the existing inbox: nonempty `title` is required,
+`body` defaults to empty, `priority` defaults to `normal` and accepts `low`,
+`normal` or `high`. A `run_agent` result must not contain a notification.
+
+```json
+{
+  "version": 1,
+  "action": "run_agent",
+  "reason": "Two watched bugs changed",
+  "data": {"changes_file": "/path/to/changes.json"}
+}
+```
+
+Agent instructions come from the configured prompt. The scheduler labels
+`data` as current-run input, separate from the existing previous-run handoff.
+There is no script-provided instruction field. Large data belongs in files the
+script creates and references in `data`. The scheduler does not open, expand,
+copy or manage these files. Relative paths refer to the task working directory.
+Scripts manage any persistent state themselves; script output is retained only
+as evidence for this run, never injected into a later run.
+
+Put diagnostic logs on stderr. Up to 16 KiB of stderr is retained, with a
+truncation marker if needed. Nonzero exit, timeout, launch failure, invalid
+output or oversized stdout fails the stage and files one inbox notification.
+No agent is started and the task is not disabled. This is an exception to the
+existing silent policy for agent failures. Schedule advancement and one-time
+retirement retain their existing behavior.
+
+`history` shows script status, decision, reason, stdout, stderr and whether an
+agent started. The web run page shows the same evidence, with separate script
+and agent timing. Web forms link to the output contract. Store migration is
+automatic and preserves existing agent tasks, run history and notifications.

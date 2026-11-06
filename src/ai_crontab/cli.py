@@ -19,7 +19,7 @@ def main(argv=None):
     with core.open_store(cfg) as store:
         try:
             return args.handler(cfg, store, args) or 0
-        except (TaskNotFound, DuplicateName, ScheduleError) as exc:
+        except (TaskNotFound, DuplicateName, ScheduleError, ValueError) as exc:
             print(f"ai-crontab: {exc}", file=sys.stderr)
             return 1
 
@@ -36,11 +36,13 @@ def _parser():
 
     p = subs.add_parser("add", help="add a task")
     p.add_argument("--name", required=True)
-    p.add_argument("--prompt", required=True, help="what the agent should do")
+    p.add_argument("--prompt", help="what the agent should do")
+    p.add_argument("--kind", choices=("agent", "script", "script_agent"), default="agent")
+    p.add_argument("--script", default="", help="inline Bash source; stdout is the script decision")
     p.add_argument("--schedule", required=True,
                    help="cron expression, or an ISO timestamp for a one-time task")
     p.add_argument("--dir", dest="working_dir", help="working directory for the run")
-    p.add_argument("--time-limit", type=int, help="seconds; default from config")
+    p.add_argument("--time-limit", type=int, help="seconds; 0 for unlimited; default from config")
     p.set_defaults(handler=_add)
 
     p = subs.add_parser("list", help="list tasks")
@@ -54,9 +56,12 @@ def _parser():
     p.add_argument("task")
     p.add_argument("--name")
     p.add_argument("--prompt")
+    p.add_argument("--kind", choices=("agent", "script", "script_agent"))
+    p.add_argument("--script", help="replacement inline Bash source")
     p.add_argument("--schedule")
     p.add_argument("--dir", dest="working_dir")
-    p.add_argument("--time-limit", type=int, dest="time_limit_sec")
+    p.add_argument("--time-limit", type=int, dest="time_limit_sec",
+                   help="seconds; 0 for unlimited")
     p.set_defaults(handler=_modify)
 
     p = subs.add_parser("remove", help="delete a task and everything it kept")
@@ -117,9 +122,12 @@ def _parser():
 
 
 def _add(cfg, store, args):
+    if args.prompt is None and args.kind != "script":
+        raise ValueError("--prompt is required for agent and script_agent tasks")
     task = core.add_task(
-        store, cfg, args.name, args.prompt, args.schedule,
+        store, cfg, args.name, args.prompt or "", args.schedule,
         working_dir=args.working_dir, time_limit_sec=args.time_limit,
+        kind=args.kind, script=args.script,
     )
     print(f"{task.id}  {task.name}  {schedule.describe(task, cfg.tz)}")
     if task.next_run is None:
@@ -144,15 +152,20 @@ def _show(cfg, store, args):
     print(f"schedule     {task.schedule}  ({task.schedule_kind})")
     print(f"next run     {schedule.describe(task, cfg.tz)}")
     print(f"working dir  {task.working_dir}")
-    print(f"time limit   {task.time_limit_sec}s")
+    limit = f"{task.time_limit_sec}s" if task.time_limit_sec else "unlimited"
+    print(f"time limit   {limit}")
     print(f"enabled      {task.enabled}")
     print(f"created by   {task.created_by}")
+    print(f"kind         {task.kind}")
+    if task.kind != "agent":
+        print("script limit 600s")
+        print(f"\nscript:\n{task.script}")
     print(f"\nprompt:\n{task.prompt}")
 
 
 def _modify(cfg, store, args):
     changes = {k: v for k, v in vars(args).items()
-               if k in ("name", "prompt", "schedule", "working_dir", "time_limit_sec")
+               if k in ("name", "prompt", "schedule", "working_dir", "time_limit_sec", "kind", "script")
                and v is not None}
     task = core.modify_task(store, cfg, args.task, **changes)
     print(f"{task.id}  {task.name}  {schedule.describe(task, cfg.tz)}")
@@ -187,6 +200,19 @@ def _history(cfg, store, args):
         took = f"{(run.ended_at - run.started_at).total_seconds():.0f}s" if run.ended_at else "-"
         print(f"{started:%Y-%m-%d %H:%M}  {run.state:<8} {took:>6}  {run.id}"
               + (f"  {run.error}" if run.error else ""))
+        if run.script_result:
+            stage = run.script_result
+            decision = stage.get("decision") or {}
+            print(f"  script: {stage['state']}  exit={stage['exit_code']}  "
+                  f"action={decision.get('action', '-')}  "
+                  f"agent={'started' if run.agent_started_at else 'skipped'}")
+            if decision.get("reason"):
+                print(f"  reason: {decision['reason']}")
+            for label in ("stdout", "stderr"):
+                if stage.get(label):
+                    print(f"  {label}:\n{stage[label]}")
+            if stage.get("stderr_truncated"):
+                print("  stderr truncated at 16 KiB")
 
 
 def _handoff(cfg, store, args):

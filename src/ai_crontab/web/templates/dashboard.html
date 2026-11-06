@@ -63,7 +63,18 @@
         (<code>2027-03-15T09:00</code>). A time already past makes a retired
         task rather than an error.</span>
     </label>
-    <label>Prompt <textarea name="prompt" rows="8" required
+    <label>Task kind <select name="kind">
+      {% for kind in ['agent', 'script', 'script_agent'] %}
+      <option value="{{ kind }}" {% if task is defined and task.kind == kind %}selected{% endif %}>{{ kind }}</option>
+      {% endfor %}
+    </select></label>
+    <label>Bash script <textarea name="script" rows="10">
+{{ task.script if task is defined else '' }}</textarea>
+      <span class="dim">Required for script kinds. Ten-minute script limit.
+      Empty stdout finishes quietly. Otherwise return the
+      <a href="/script-contract">script decision JSON</a> (16 KiB maximum).
+      Agent prompt is required for agent and script_agent tasks.</span></label>
+    <label>Agent prompt <textarea name="prompt" rows="8"
       placeholder="What the agent should do, and when to file a notification."></textarea></label>
     <label>Working directory
       <input name="working_dir">
@@ -71,9 +82,9 @@
         server was started in</span>
     </label>
     <label>Time limit <input name="time_limit_sec" type="number"
-      placeholder="{{ cfg.time_limit_sec }}"> <span class="dim">seconds</span></label>
+      placeholder="{{ cfg.time_limit_sec }}"> <span class="dim">seconds (0 for unlimited)</span></label>
     <p class="warn">A task runs with every tool pre-granted and nobody to ask,
-      so this prompt is the whole security boundary.</p>
+      so use prompts and scripts you trust.</p>
     <button type="submit">Add task</button>
   </form>
 </details>

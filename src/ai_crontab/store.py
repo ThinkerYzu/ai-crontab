@@ -1,12 +1,13 @@
 """Every SQLite query, and the transaction that makes a run a lock."""
 
+import json
 import secrets
 import sqlite3
 
 from . import model
 from .model import from_iso, to_iso
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -83,7 +84,30 @@ class Store:
         self.conn.execute("PRAGMA busy_timeout=10000")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
-        self.set_meta("schema_version", str(SCHEMA_VERSION))
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            version = int(self.get_meta("schema_version", "1"))
+            if version > SCHEMA_VERSION:
+                raise ValueError(f"unsupported store schema version {version}")
+            if version < 2:
+                # A still-running v1 front end may have rewritten the version
+                # marker after another process migrated. Check columns as well.
+                for table, additions in (
+                    ("tasks", (("kind", "TEXT NOT NULL DEFAULT 'agent'"),
+                               ("script", "TEXT NOT NULL DEFAULT ''"))),
+                    ("runs", (("script_result", "TEXT"), ("agent_started_at", "TEXT"),
+                              ("agent_deadline", "TEXT"))),
+                ):
+                    columns = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+                    for column, declaration in additions:
+                        if column not in columns:
+                            self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+            self.set_meta("schema_version", str(SCHEMA_VERSION))
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            self.conn.close()
+            raise
 
     def close(self):
         self.conn.close()
@@ -112,23 +136,23 @@ class Store:
     def add_task(self, task):
         self.conn.execute(
             "INSERT INTO tasks(id, name, prompt, schedule_kind, schedule, working_dir,"
-            " time_limit_sec, enabled, next_run, created_by, created_at, updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            " time_limit_sec, enabled, next_run, created_by, created_at, updated_at, kind, script)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (task.id, task.name, task.prompt, task.schedule_kind, task.schedule,
              task.working_dir, task.time_limit_sec, int(task.enabled),
              to_iso(task.next_run), task.created_by,
-             to_iso(task.created_at), to_iso(task.updated_at)),
+             to_iso(task.created_at), to_iso(task.updated_at), task.kind, task.script),
         )
         return task
 
     def update_task(self, task):
         self.conn.execute(
             "UPDATE tasks SET name=?, prompt=?, schedule_kind=?, schedule=?,"
-            " working_dir=?, time_limit_sec=?, enabled=?, next_run=?, updated_at=?"
+            " working_dir=?, time_limit_sec=?, enabled=?, next_run=?, updated_at=?, kind=?, script=?"
             " WHERE id=?",
             (task.name, task.prompt, task.schedule_kind, task.schedule,
              task.working_dir, task.time_limit_sec, int(task.enabled),
-             to_iso(task.next_run), to_iso(task.updated_at), task.id),
+             to_iso(task.next_run), to_iso(task.updated_at), task.kind, task.script, task.id),
         )
 
     def remove_task(self, task_id):
@@ -207,6 +231,16 @@ class Store:
     def get_run(self, run_id):
         row = self.conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         return _run(row)
+
+    def record_script(self, run_id, result):
+        self.conn.execute("UPDATE runs SET script_result=? WHERE id=?",
+                          (json.dumps(result, ensure_ascii=True), run_id))
+
+    def start_agent(self, run_id, started_at, deadline):
+        self.conn.execute(
+            "UPDATE runs SET agent_started_at=?, agent_deadline=? WHERE id=?",
+            (to_iso(started_at), to_iso(deadline), run_id),
+        )
 
     def active_runs(self):
         rows = self.conn.execute(
@@ -306,6 +340,7 @@ def _task(row):
         enabled=bool(row["enabled"]), next_run=from_iso(row["next_run"]),
         created_by=row["created_by"], created_at=from_iso(row["created_at"]),
         updated_at=from_iso(row["updated_at"]),
+        kind=row["kind"], script=row["script"],
     )
 
 
@@ -318,6 +353,9 @@ def _run(row):
         ended_at=from_iso(row["ended_at"]), exit_code=row["exit_code"],
         num_turns=row["num_turns"], cost_usd=row["cost_usd"],
         summary=row["summary"], error=row["error"],
+        script_result=json.loads(row["script_result"]) if row["script_result"] else None,
+        agent_started_at=from_iso(row["agent_started_at"]),
+        agent_deadline=from_iso(row["agent_deadline"]),
     )
 
 

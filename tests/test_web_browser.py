@@ -310,3 +310,64 @@ def test_inbox_favicon_updates_in_background_without_losing_edits(
                "the hidden tab's indicator to clear", 25)
     assert page.stamp_survived()
     assert page.evaluate("document.querySelector('textarea[name=prompt]').value") == "unsaved edit"
+
+
+def test_script_task_can_be_created_without_prompt_and_edited(page, served, store):
+    """Browser validation and form submission must allow script-only tasks."""
+    source = "# inline Bash\nprintf '%s' 'first value'\n"
+    page.visit(served + "/")
+    page.evaluate(f"""(() => {{
+      const form = document.querySelector('form[action="/tasks/new"]');
+      form.closest('details').open = true;
+      form.querySelector('[name=name]').value = 'browser-script';
+      form.querySelector('[name=schedule]').value = '@daily';
+      form.querySelector('[name=kind]').value = 'script';
+      form.querySelector('[name=script]').value = {json.dumps(source)};
+      form.querySelector('button[type=submit]').click();
+    }})()""")
+    wait_until(lambda: store.find_task("browser-script") is not None,
+               "the script task to be created")
+    created = store.find_task("browser-script")
+    wait_until(lambda: page.evaluate("location.pathname") == f"/tasks/{created.id}",
+               "the new task page")
+    page.settle()
+    assert created.prompt == "" and created.script == source
+    assert page.evaluate("document.querySelector('[name=script]').value") == source
+
+    replacement = "\n# replacement\ncat <<'DATA'\n  indented output\nDATA\n"
+    page.stamp()
+    page.evaluate(f"""(() => {{
+      const form = document.querySelector('details.form form');
+      form.closest('details').open = true;
+      form.querySelector('[name=script]').value = {json.dumps(replacement)};
+      form.querySelector('button[type=submit]').click();
+    }})()""")
+    wait_until(lambda: not page.stamp_survived(), "the saved script page")
+    page.settle()
+    assert store.get_task(created.id).script == replacement
+    assert page.evaluate("document.querySelector('[name=script]').value") == replacement
+
+
+def test_script_stage_transitions_refresh_a_live_run(page, served, cfg, store):
+    task = core.add_task(store, cfg, "stage-watch", "quiet", "@daily",
+                         kind="script_agent", script=":")
+    rid = store.claim_run(task.id, config.utcnow())
+    stage = {"state": "active", "started_at": config.utcnow().isoformat(),
+             "ended_at": None, "exit_code": None, "stdout": "", "stderr": "",
+             "stderr_truncated": False, "decision": None, "error": None}
+    store.record_script(rid, stage)
+    page.visit(f"{served}/runs/{rid}")
+    assert "Agent not started yet" in page.evaluate("document.body.textContent")
+    page.stamp()
+    stage.update(state="ok", ended_at=config.utcnow().isoformat(), exit_code=0,
+                 decision={"action": "run_agent", "reason": "Changed items", "data": {}})
+    store.record_script(rid, stage)
+    store.start_agent(rid, config.utcnow(), None)
+    wait_until(lambda: not page.stamp_survived(), "the agent stage to appear", 10)
+    page.settle()
+    assert "Agent started at" in page.evaluate("document.body.textContent")
+    page.stamp()
+    store.finish_run(rid, "ok", config.utcnow(), exit_code=0)
+    wait_until(lambda: not page.stamp_survived(), "the completed run to appear", 10)
+    page.settle()
+    assert page.evaluate("document.querySelector('span.state').textContent") == "ok"

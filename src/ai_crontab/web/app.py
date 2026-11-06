@@ -45,6 +45,7 @@ def make_app(cfg=None, root=None):
     app.middleware("http")(guard)
     app.add_exception_handler(DuplicateName, _bad_request)
     app.add_exception_handler(ScheduleError, _bad_request)
+    app.add_exception_handler(ValueError, _bad_request)
     app.include_router(routes.router)
     return app
 

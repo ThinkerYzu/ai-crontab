@@ -88,21 +88,31 @@ def build_server(cfg, task_id, run_id):
     @server.tool(
         name="ai_crontab_add_task",
         description=(
-            "Schedule a new task. `schedule` is a cron expression read in the "
+            "Schedule a new task. time_limit_sec=0 disables the run deadline. "
+            "`schedule` is a cron expression read in the "
             "user's timezone, or an ISO timestamp for a task that runs once. "
             "`prompt` is what that task's agent will be told to do, with no one "
-            "watching, so write it to stand on its own."
+            "watching, so write it to stand on its own. "
+            "kind is agent, script, or script_agent. Script kinds require inline "
+            "Bash in script (600s limit). Empty stdout finishes quietly; otherwise "
+            "emit UTF-8 JSON <=16384 bytes: version=1, action=finish|disable|run_agent, "
+            "reason (nonempty). finish/disable may include notification with title, "
+            "body, priority (low|normal|high). run_agent requires script_agent and "
+            "data, forbids notification. No instruction or unknown fields. Put logs "
+            "on stderr and large data in files referenced by data. Script failures notify."
         ),
     )
     @_anticipated
     def add_task(name: str, prompt: str, schedule: str,
                  working_dir: str | None = None,
-                 time_limit_sec: int | None = None) -> dict:
+                 time_limit_sec: int | None = None,
+                 kind: str = "agent", script: str = "") -> dict:
         with _store(cfg) as store:
             task = core.add_task(
                 store, cfg, name, prompt, schedule,
                 working_dir=working_dir, time_limit_sec=time_limit_sec,
                 created_by="agent",
+                kind=kind, script=script,
             )
             return _reply(store, task_id, run_id, task=_task_view(task, cfg.tz))
 
@@ -110,7 +120,8 @@ def build_server(cfg, task_id, run_id):
         name="ai_crontab_modify_task",
         description=(
             "Change a task, named by its id or its name, your own included. "
-            "Only the fields you pass are touched. Changing the schedule "
+            "Only the fields you pass are touched. time_limit_sec=0 disables the "
+            "run deadline. Changing the schedule "
             "recomputes when it next runs; "
             "passing enabled=false stops it running without deleting it."
         ),
@@ -120,11 +131,13 @@ def build_server(cfg, task_id, run_id):
                     prompt: str | None = None, schedule: str | None = None,
                     working_dir: str | None = None,
                     time_limit_sec: int | None = None,
-                    enabled: bool | None = None) -> dict:
+                    enabled: bool | None = None,
+                    kind: str | None = None, script: str | None = None) -> dict:
         changes = {k: v for k, v in (
             ("name", name), ("prompt", prompt), ("schedule", schedule),
             ("working_dir", working_dir), ("time_limit_sec", time_limit_sec),
             ("enabled", enabled),
+            ("kind", kind), ("script", script),
         ) if v is not None}
         with _store(cfg) as store:
             changed = core.modify_task(store, cfg, task, **changes)
@@ -184,7 +197,7 @@ def build_server(cfg, task_id, run_id):
         description=(
             "Seconds before this run is stopped. You will also be told to wrap "
             "up shortly before that, but only at a turn boundary, so check here "
-            "before starting anything long."
+            "before starting anything long. Returns null for an unlimited run."
         ),
     )
     @_anticipated
@@ -257,6 +270,11 @@ def _time_left(store, task_id, run_id):
     task = store.get_task(task_id)
     if run is None or task is None:
         return None
+    if run.agent_started_at is not None:
+        return (max(0, int((run.agent_deadline - utcnow()).total_seconds()))
+                if run.agent_deadline is not None else None)
+    if task.time_limit_sec == 0:
+        return None
     left = task.time_limit_sec - (utcnow() - run.started_at).total_seconds()
     return max(0, int(left))
 
@@ -267,6 +285,8 @@ def _task_view(task, tz):
         "id": task.id,
         "name": task.name,
         "prompt": task.prompt,
+        "kind": task.kind,
+        "script": task.script,
         "schedule": task.schedule,
         "schedule_kind": task.schedule_kind,
         "next_run": (task.next_run.astimezone(tz).isoformat()

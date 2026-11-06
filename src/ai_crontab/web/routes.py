@@ -30,6 +30,14 @@ router = APIRouter()
 LATE_AFTER_INTERVALS = 2
 
 
+@router.get("/script-contract", response_class=HTMLResponse)
+def script_contract(request: Request):
+    cfg = load_config(request)
+    with core.open_store(cfg) as store:
+        return _render(request, "script-contract.html", cfg,
+                       {"unread": store.unread_count()})
+
+
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
     cfg = load_config(request)
@@ -71,6 +79,7 @@ def run_page(request: Request, run_id: str):
             "task": task,
             "transcript": parsed,
             "live": run.state == ACTIVE,
+            "stage_signature": _stage_signature(run),
             "unread": store.unread_count(),
         })
 
@@ -173,7 +182,14 @@ def run_rows(request: Request, run_id: str, start: int = 0):
         "count": len(parsed.rows),
         "state": run.state,
         "active": run.state == ACTIVE,
+        "stage_signature": _stage_signature(run),
     })
+
+
+def _stage_signature(run):
+    stage = run.script_result or {}
+    return "|".join([stage.get("started_at") or "", stage.get("ended_at") or "",
+                     to_iso(run.agent_started_at) or ""])
 
 
 def _schedule_state(store, cfg, show_inactive=False):
@@ -337,10 +353,13 @@ async def create_task(request: Request):
         task = core.add_task(
             store, cfg,
             name=_required(form, "name"),
-            prompt=_required(form, "prompt"),
+            prompt=((_field(form, "prompt") or "") if _field(form, "kind") == "script"
+                    else _required(form, "prompt")),
             schedule_text=_required(form, "schedule"),
             working_dir=_field(form, "working_dir"),
             time_limit_sec=_int_field(form, "time_limit_sec"),
+            kind=_field(form, "kind") or "agent",
+            script=form.get("script", ""),
         )
     return _answer(f"/tasks/{task.id}", f"added {task.name}")
 
@@ -360,12 +379,16 @@ async def edit_task(request: Request, ref: str):
     cfg = load_config(request)
     form = await request.form()
     changes = {name: _field(form, name)
-               for name in ("name", "prompt", "schedule", "working_dir")
+               for name in ("name", "prompt", "schedule", "working_dir", "kind")
                if _field(form, name) is not None}
     if _field(form, "time_limit_sec") is not None:
         changes["time_limit_sec"] = _int_field(form, "time_limit_sec")
     if "enabled" in form:
         changes["enabled"] = _field(form, "enabled") == "true"
+    if "script" in form:
+        changes["script"] = form["script"]
+    if "prompt" in form and _field(form, "kind") == "script":
+        changes["prompt"] = form["prompt"]
 
     with core.open_store(cfg) as store:
         task = core.modify_task(store, cfg, _resolve(store, ref).id, **changes)

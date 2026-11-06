@@ -13,6 +13,7 @@ TIMEOUT = "timeout"
 LOST = "lost"
 
 PRIORITIES = ("low", "normal", "high")
+TASK_KINDS = ("agent", "script", "script_agent")
 
 
 def to_iso(when):
@@ -31,7 +32,7 @@ def from_iso(text):
 
 @dataclass
 class Task:
-    """One scheduled prompt.
+    """One scheduled agent, Bash script, or conditional script-agent task.
 
     `next_run` is the whole of the scheduling state: a task is due when it is
     enabled and `next_run` has passed. A `None` means the task will never run
@@ -50,6 +51,8 @@ class Task:
     created_by: str
     created_at: datetime
     updated_at: datetime
+    kind: str = "agent"
+    script: str = ""
 
     @property
     def is_retired(self):
@@ -77,6 +80,9 @@ class Run:
     cost_usd: float | None
     summary: str | None
     error: str | None
+    script_result: dict | None = None
+    agent_started_at: datetime | None = None
+    agent_deadline: datetime | None = None
 
 
 @dataclass

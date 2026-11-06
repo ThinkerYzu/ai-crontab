@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Script output - ai-crontab{% endblock %}
+{% block content %}
+<h1>Script output</h1>
+<p>Inline Bash runs in the task working directory with closed stdin and a
+600-second limit. Put diagnostic logs on stderr. Stdout must be UTF-8 and fit
+within 16 KiB (16,384 bytes), including whitespace.</p>
+<p>Empty or whitespace-only stdout finishes successfully without a notification
+or an agent. Otherwise, emit one JSON object:</p>
+<pre>{
+  "version": 1,
+  "action": "finish",
+  "reason": "No changes need assessment"
+}</pre>
+<p>Use <code>finish</code> to leave the schedule enabled, <code>disable</code>
+to stop the current task, or <code>run_agent</code> to invoke the configured
+agent prompt. The last action requires a <code>script_agent</code> task and a
+<code>data</code> field containing any JSON value:</p>
+<pre>{
+  "version": 1,
+  "action": "run_agent",
+  "reason": "New comments need assessment",
+  "data": {"comments_file": "/absolute/path/to/comments.json"}
+}</pre>
+<p>The scheduler passes data for this run only. It does not read referenced
+files or manage script state. Store large data in your own files and refer to
+those files in data. Relative paths refer to the task working directory.
+Agent instructions come from the configured prompt.</p>
+<p>Only <code>finish</code> and <code>disable</code> may include a notification:</p>
+<pre>{
+  "version": 1,
+  "action": "disable",
+  "reason": "The watched build passed",
+  "notification": {
+    "title": "Build passed",
+    "body": "The watch is now disabled.",
+    "priority": "normal"
+  }
+}</pre>
+<p>Notification title is required; body defaults to empty and priority defaults
+to normal (low, normal or high). Data is allowed only for run_agent; notification
+is forbidden for run_agent. Unknown fields, duplicate keys and nonstandard JSON
+numbers are rejected. Explicit decisions require a nonempty reason.</p>
+<p>Nonzero exit, timeout, invalid output and oversized stdout fail the script
+and file an inbox notification. They never start the agent or disable the task.
+Stderr is retained up to 16 KiB. Agent failures retain the existing policy.
+An agent gets its full configured budget after the script, including unlimited
+execution when its time limit is zero.</p>
+{% endblock %}

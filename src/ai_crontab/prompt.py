@@ -2,8 +2,7 @@
 
 PREAMBLE = """\
 You are ai-crontab task "{name}" (id: {task_id}).
-This run started at {started} and will be stopped at {deadline}.
-About {warn} before that you will be told to wrap up.
+{timing}
 Working directory: {working_dir}
 Scratch directory: {scratch}
 
@@ -47,12 +46,18 @@ def build(cfg, task, run_started, deadline, handoff=None):
     Times are rendered in the user's timezone, since they exist for the agent
     to read rather than to compute with.
     """
+    started = f"{run_started.astimezone(cfg.tz):%Y-%m-%d %H:%M %Z}"
+    if deadline is None:
+        timing = f"This run started at {started} and has no scheduler time limit."
+    else:
+        timing = (f"This run started at {started} and will be stopped at "
+                  f"{deadline.astimezone(cfg.tz):%H:%M %Z}.\n"
+                  f"About {_duration(cfg.warn_before_sec)} before that "
+                  "you will be told to wrap up.")
     parts = [PREAMBLE.format(
         name=task.name,
         task_id=task.id,
-        started=f"{run_started.astimezone(cfg.tz):%Y-%m-%d %H:%M %Z}",
-        deadline=f"{deadline.astimezone(cfg.tz):%H:%M %Z}",
-        warn=_duration(cfg.warn_before_sec),
+        timing=timing,
         working_dir=task.working_dir,
         scratch=cfg.scratch_dir(task.id),
     )]

@@ -7,10 +7,24 @@
   {% if view.took_sec is not none %}&middot; {{ view.took_sec }}s{% endif %}
   {% if live %}<span id="still-running">&middot; running for
     <span class="elapsed" data-since="{{ run.started_at.isoformat() }}"></span>
-    of {{ task.time_limit_sec if task else '' }}s</span>{% endif %}</p>
+    {% if task and task.kind != 'agent' %}(separate script and agent budgets){% elif task and task.time_limit_sec %}of {{ task.time_limit_sec }}s{% else %}(unlimited){% endif %}</span>{% endif %}</p>
+
+{% if run.script_result %}
+{% set stage = run.script_result %}
+<h2>Script stage</h2>
+<p>{{ stage.state }} &middot; exit {{ stage.exit_code }} &middot;
+  {{ stage.started_at }} to {{ stage.ended_at }}</p>
+{% if stage.decision %}<p>{{ stage.decision.action }}: {{ stage.decision.reason }}</p>{% endif %}
+{% if stage.error %}<p class="error">{{ stage.error }}</p>{% endif %}
+<details><summary>Script stdout</summary><pre>{{ stage.stdout }}</pre></details>
+<details><summary>Script stderr{% if stage.stderr_truncated %} (truncated at 16 KiB){% endif %}</summary><pre>{{ stage.stderr }}</pre></details>
+<p>Agent {{ 'started at ' ~ run.agent_started_at.isoformat() if run.agent_started_at else ('not started yet' if live else 'skipped') }}.
+{% if run.agent_deadline %}Agent deadline: {{ run.agent_deadline.isoformat() }}.{% endif %}</p>
+{% endif %}
 
 {% if run.error %}<p class="error">{{ run.error }}</p>{% endif %}
 
+{% if not run.script_result or run.agent_started_at %}
 <table class="fields">
   <tr><th>Turns</th><td>{{ transcript.num_turns if transcript.finished else 'no result event: the run did not finish on its own' }}</td></tr>
   <tr><th>Cost</th><td>{{ '$%.4f' % transcript.cost_usd if transcript.cost_usd else '-' }}</td></tr>
@@ -36,12 +50,14 @@
 {% endif %}
 
 <h2>Turns</h2>
+{% endif %}
 {# The list is always here, empty or not, because the tail appends into it. #}
-<ol class="turns" data-run="{{ run.id }}" data-rows="{{ transcript.rows | length }}"
+<ol class="turns" data-run="{{ run.id }}" data-rows="{{ transcript.rows | length }}" data-stage="{{ stage_signature }}"
+    {% if run.script_result and not run.agent_started_at %}hidden{% endif %}
     {% if live %}data-live="1"{% endif %}>
 {% with rows = transcript.rows %}{% include "_rows.html" %}{% endwith %}
 </ol>
-{% if not transcript.rows %}
+{% if not transcript.rows and (not run.script_result or run.agent_started_at) %}
   <p class="empty" id="no-turns">
     {% if live %}Nothing yet. The agent has not finished its first turn.
     {% else %}Nothing in the transcript. The agent was killed before it spoke.{% endif %}

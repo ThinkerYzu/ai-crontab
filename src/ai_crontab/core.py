@@ -34,8 +34,17 @@ def resolve(store, ref):
     return task
 
 
+def _time_limit(value):
+    """Zero means unlimited; negative durations are invalid."""
+    value = int(value)
+    if value < 0:
+        raise ValueError("time limit must be nonnegative (0 means unlimited)")
+    return value
+
+
 def add_task(store, cfg, name, prompt, schedule_text, working_dir=None,
-             time_limit_sec=None, created_by="user", now=None):
+             time_limit_sec=None, created_by="user", now=None,
+             kind="agent", script=""):
     """Create a task and work out when it first runs.
 
     The schedule may be a cron expression or a one-time timestamp; which one it
@@ -43,22 +52,26 @@ def add_task(store, cfg, name, prompt, schedule_text, working_dir=None,
     when a one-time time has already passed.
     """
     now = now or utcnow()
+    validate_execution(kind, prompt, script)
     if store.find_task(name) is not None:
         raise DuplicateName(f"a task named {name!r} already exists")
-    kind, schedule_text = schedule.classify(schedule_text)
+    schedule_kind, schedule_text = schedule.classify(schedule_text)
     task = model.Task(
         id=new_id("t"),
         name=name,
         prompt=prompt,
-        schedule_kind=kind,
+        schedule_kind=schedule_kind,
         schedule=schedule_text,
         working_dir=str(Path(working_dir or os.getcwd()).expanduser().resolve()),
-        time_limit_sec=time_limit_sec or cfg.time_limit_sec,
+        time_limit_sec=_time_limit(
+            cfg.time_limit_sec if time_limit_sec is None else time_limit_sec),
         enabled=True,
-        next_run=schedule.first_run_time(kind, schedule_text, now, cfg.tz),
+        next_run=schedule.first_run_time(schedule_kind, schedule_text, now, cfg.tz),
         created_by=created_by,
         created_at=now,
         updated_at=now,
+        kind=kind,
+        script=script,
     )
     store.add_task(task)
     _make_task_dirs(cfg, task.id)
@@ -73,6 +86,9 @@ def modify_task(store, cfg, ref, now=None, **changes):
     """
     now = now or utcnow()
     task = resolve(store, ref)
+    validate_execution(changes.get("kind", task.kind),
+                       changes.get("prompt", task.prompt),
+                       changes.get("script", task.script))
     reschedule = False
 
     if "name" in changes and changes["name"] != task.name:
@@ -81,10 +97,14 @@ def modify_task(store, cfg, ref, now=None, **changes):
         task.name = changes["name"]
     if "prompt" in changes:
         task.prompt = changes["prompt"]
+    if "kind" in changes:
+        task.kind = changes["kind"]
+    if "script" in changes:
+        task.script = changes["script"]
     if "working_dir" in changes:
         task.working_dir = str(Path(changes["working_dir"]).expanduser().resolve())
-    if "time_limit_sec" in changes and changes["time_limit_sec"]:
-        task.time_limit_sec = int(changes["time_limit_sec"])
+    if "time_limit_sec" in changes and changes["time_limit_sec"] is not None:
+        task.time_limit_sec = _time_limit(changes["time_limit_sec"])
     if "schedule" in changes and changes["schedule"]:
         task.schedule_kind, task.schedule = schedule.classify(changes["schedule"])
         reschedule = True
@@ -102,6 +122,17 @@ def modify_task(store, cfg, ref, now=None, **changes):
     task.updated_at = now
     store.update_task(task)
     return task
+
+
+def validate_execution(kind, prompt, script):
+    if kind not in model.TASK_KINDS:
+        raise ValueError("kind must be agent, script or script_agent")
+    if not isinstance(prompt, str) or not isinstance(script, str):
+        raise ValueError("prompt and script must be strings")
+    if kind == "script_agent" and not prompt.strip():
+        raise ValueError("script_agent tasks require a prompt")
+    if kind != "agent" and not script.strip():
+        raise ValueError("script and script_agent tasks require inline Bash source")
 
 
 def remove_task(store, cfg, ref):

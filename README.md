@@ -7,9 +7,9 @@ inbox you read when you have time.
 
 System cron can run a script on a schedule, but a script cannot read a bug
 report and decide whether the reply matters. An agent can, but only when you
-start a session and ask it to. ai-crontab schedules the agent instead of the
-script: each entry is a prompt that `claude` carries out, one-time or recurring,
-with nobody watching.
+start a session and ask it to. ai-crontab schedules unattended work: an agent,
+an inline Bash script, or a script that invokes an agent only when judgment
+is needed, one-time or recurring.
 
 ```
 $ ai-crontab add --name gtk-triage --schedule "30 8 * * *" \
@@ -39,10 +39,24 @@ it at. There is no protection from a prompt you wrote carelessly, so give a
 task the narrowest job that does what you want, and prefer a scratch directory
 over your home directory or a repository you care about.
 
+## Script tasks
+
+Use `--kind script --script 'inline Bash source'` for a script-only task, or
+`--kind script_agent --script '...' --prompt '...'` when the script decides
+whether to invoke an agent. Existing commands and API calls stay compatible;
+new execution arguments are optional and existing tasks remain agent tasks.
+
+Empty stdout finishes quietly. Otherwise the script emits a versioned JSON
+result to finish, disable its own task, or pass data to its configured agent.
+Scripts can notify directly when they do not invoke an agent. Scripts get ten
+minutes independently of the agent budget; stdout is limited to 16 KiB.
+See [the contract and examples](docs/USAGE.md#inline-bash-tasks).
+
 ## Requirements
 
 - Python 3.11 or newer
-- [Claude Code](https://claude.com/claude-code) (the `claude` command) on the machine
+- Bash for script tasks; [Claude Code](https://claude.com/claude-code)
+  (the `claude` command) for tasks that invoke an agent
 - A working `cron`
 
 ## Install
@@ -129,21 +143,31 @@ times.
 **Silence is a valid answer.** Plenty of tasks exist to watch for a condition
 that is usually false, so a task that reports nothing for three weeks is
 working correctly. The scheduler therefore never reads silence as a fault: a
-failing task is not disabled, not backed off, and never notified about. Its
-failures go to the run history, where you look when you are debugging a task
-rather than every morning.
+failing agent is not disabled, backed off, or notified about. Its failures
+go to run history. Script failures explicitly notify through the inbox,
+because they provided no usable decision.
 
-**A run gets ten minutes, and the limit is a checkpoint.** A minute before the
-deadline the agent is sent a real message telling it to stop and write down
+**A run gets ten minutes by default, and the limit is a checkpoint.** A minute
+before the deadline the agent is sent a real message telling it to stop and write down
 where it got to. Each task keeps that **handoff** document, and the scheduler
 puts it into the next run's prompt rather than leaving the agent to find it. So
 "work through the triage queue" becomes a task that gets as far as it can,
 notes where it stopped, and carries on tomorrow.
 
+Set `--time-limit 0` when adding or modifying a task to remove its scheduler
+deadline. Unlimited tasks receive no wrap-up warning or timeout kill; they
+finish when the agent exits. MCP reports `time_left_sec: null` for these runs.
+Other tasks retain their configured limits. For example:
+
+```bash
+ai-crontab modify project-health --time-limit 0
+```
+
 **Every run has a supervisor.** The tick exits immediately and the next one may
-be an hour away, so something else has to be alive to enforce the limit. Each
-run gets a small process that owns one agent, pushes the wrap-up warning at
-nine minutes, kills the whole process group at ten, and records how it ended.
+be an hour away, so a separate process owns each agent and records how it ended.
+For timed tasks it also pushes the wrap-up warning and kills the whole process
+group at the configured deadline. Unlimited tasks retain completion recording
+without the warning or deadline kill.
 It is what guarantees a broken run can never be mistaken for a quiet one.
 
 **Agents can change the schedule.** MCP tools let a task's agent add, remove,

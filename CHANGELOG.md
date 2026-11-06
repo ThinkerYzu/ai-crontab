@@ -5,6 +5,18 @@ Notable changes per release. The version at the top of a section is the one
 
 ## Unreleased
 
+- **Added:** `time_limit_sec=0` (CLI `--time-limit 0`) allows an unlimited
+  agent stage without a warning or timeout kill. MCP reports no deadline;
+  the web interface labels unlimited agents. Script stages retain their fixed
+  ten-minute budget.
+
+- **Added:** inline Bash tasks and scripts that conditionally invoke a configured
+  agent. Optional kind/source fields preserve existing API calls and agent tasks.
+  Versioned JSON decisions support quiet completion, disabling and inbox
+  notifications, or current-run data for an agent. Scripts have a separate
+  ten-minute budget and a 16 KiB stdout limit. Script failures notify through
+  the inbox. CLI, MCP, Python and web share the configuration and run evidence.
+
 - **Added:** a clock-and-sparkle favicon on every web page, with a red dot
   for unread inbox notifications that updates on open and background tabs.
 

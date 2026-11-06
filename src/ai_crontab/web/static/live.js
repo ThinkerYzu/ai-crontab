@@ -154,6 +154,10 @@
         refresh("This run has finished.");
         return null;
       }
+      if (tail.stage_signature !== turns.dataset.stage) {
+        refresh("The run moved to another stage.");
+        return null;
+      }
       return ACTIVE_MS;
     });
   }
