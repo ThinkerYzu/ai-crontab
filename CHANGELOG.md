@@ -5,6 +5,8 @@ Notable changes per release. The version at the top of a section is the one
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-16
+
 - **Added:** `time_limit_sec=0` (CLI `--time-limit 0`) allows an unlimited
   agent stage without a warning or timeout kill. MCP reports no deadline;
   the web interface labels unlimited agents. Script stages retain their fixed

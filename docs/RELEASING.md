@@ -1,17 +1,16 @@
 # Releasing
 
-A release is a pushed tag. `git push origin v0.2.0` is the whole action: the
-`release` workflow checks that the tag names the right version, runs the tests,
-builds the sdist and the wheel, installs that wheel into an empty virtualenv to
-prove it works, and creates the GitHub release with the CHANGELOG notes and
-both files attached.
+A pushed version tag starts the release workflow. It validates the tag and
+changelog, then runs the same Python test matrix and wheel smoke test as CI.
+GitHub Actions publishes the resulting sdist and wheel to PyPI using Trusted
+Publishing and attaches those same files to the GitHub release.
 
 ## Where the version lives
 
-One string, in `src/ai_crontab/__init__.py`:
+The version is declared in `src/ai_crontab/__init__.py`:
 
 ```python
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 ```
 
 `pyproject.toml` declares `dynamic = ["version"]` and reads that attribute, so
@@ -30,7 +29,7 @@ metadata and something else on the command line.
 
    Nothing yet.
 
-   ## 0.2.0 - 2026-10-01
+   ## 0.2.0 - 2026-12-16
    ```
 
 2. **Bump `__version__`** in `src/ai_crontab/__init__.py` to match.
@@ -43,7 +42,7 @@ metadata and something else on the command line.
    ```
 
 4. **Commit and push**, and wait for the `tests` workflow to come back green.
-   A tag on a red commit builds nothing, but it still has to be deleted.
+   Both the test matrix and the package check must pass before publishing.
 
 5. **Tag and push the tag:**
 
@@ -57,23 +56,22 @@ metadata and something else on the command line.
    ```bash
    gh run watch
    gh release view v0.2.0
+   python -m pip index versions ai-crontab
    ```
 
 ## When it goes wrong
 
 The workflow checks the tag before it builds or publishes anything, so the
-usual failure costs a deleted tag and nothing else.
+tag can be corrected before anything is published.
 
 | Symptom | What happened | Fix |
 |---------|---------------|-----|
 | `tag v0.2.0 does not match version 0.1.0` | Tagged without bumping `__version__` | `git tag -d v0.2.0 && git push --delete origin v0.2.0`, bump, retag |
 | `CHANGELOG.md has no section for 0.2.0` | Bumped the version, did not write the notes | Same: delete the tag, add the section, retag |
-| Tests fail at the tag but passed on `master` | Something outside the repo moved, usually a dependency release | Fix on `master` first, then retag |
-| The release exists but is wrong | Already published | `gh release delete v0.2.0`, delete the tag, fix, retag |
-
-A tag is cheap to delete while nobody has pulled it. Once a release page has
-been up long enough for someone to download the wheel, release `0.2.1` instead
-of rewriting `0.2.0`.
+| Tests fail at the tag | The test matrix blocked publication | Rerun failed jobs if the failure was transient. For a code fix, correct the unpublished tag. |
+| PyPI rejects the publisher | The PyPI settings do not match the workflow identity | Check the publisher settings below and rerun failed jobs. |
+| PyPI succeeds but GitHub release creation fails | The distributions are already public on PyPI | Rerun the failed GitHub job. |
+| A published distribution needs a fix | PyPI versions are immutable | Publish a new version. |
 
 ## Prereleases
 
@@ -83,12 +81,7 @@ Latest. Everything else about the flow is identical.
 
 ## PyPI
 
-Nothing is published to PyPI, and `pip install ai-crontab` installs something
-else or nothing. Installing means cloning the repository or downloading the
-wheel from a release page.
-
-Publishing would be one more job in `release.yml` using PyPI's trusted
-publishing, which needs the project registered on PyPI and a `pypi`
-environment configured on this repository first. It is worth doing only if the
-name is wanted, since the tool is useless without a `claude` binary and a
-crontab line, neither of which pip can install.
+The [PyPI Trusted Publisher](https://docs.pypi.org/trusted-publishers/)
+authorizes owner `ThinkerYzu`, repository `ai-crontab`, workflow `release.yml`,
+and GitHub Actions environment `pypi`. The environment permits deployment
+from `v*` tags. GitHub Actions uses a short-lived credential for each upload.

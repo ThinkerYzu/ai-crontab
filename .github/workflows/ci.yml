@@ -1,12 +1,12 @@
 name: tests
 
-# Every push and pull request. The release workflow runs the same suite again
-# before it builds anything, so a tag is never the first time these ran.
+# Run on changes to master and again on the exact commit being released.
 on:
   push:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -62,3 +62,11 @@ jobs:
           cli=$(/tmp/smoke/bin/ai-crontab --version | awk '{print $2}')
           test "$meta" = "$cli" || {
             echo "wheel metadata says $meta, the command says $cli"; exit 1; }
+
+      - name: Save the checked distributions for publishing
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error

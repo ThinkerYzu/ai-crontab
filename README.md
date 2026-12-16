@@ -62,14 +62,12 @@ See [the contract and examples](docs/USAGE.md#inline-bash-tasks).
 ## Install
 
 ```bash
-git clone https://github.com/ThinkerYzu/ai-crontab
-cd ai-crontab
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e .          # add [web] for the browser interface
+pip install ai-crontab           # use ai-crontab[web] for the browser interface
 ```
 
-The wheel attached to the [latest release](https://github.com/ThinkerYzu/ai-crontab/releases/latest) works too, if
-you would rather not keep a checkout.
+The wheel is also attached to the
+[latest GitHub release](https://github.com/ThinkerYzu/ai-crontab/releases/latest).
 
 Then point it at your `claude` binary, because cron's `PATH` will not find one
 installed under your home directory:
@@ -82,7 +80,7 @@ echo 'claude_bin = "'$(command -v claude)'"' > ~/.ai-crontab/config.toml
 And install the cron line that drives it:
 
 ```cron
-*/5 * * * * /path/to/ai-crontab/.venv/bin/ai-crontab tick >> ~/.ai-crontab/tick.log 2>&1 && date -Is > ~/.ai-crontab/last-tick
+*/5 * * * * /path/to/.venv/bin/ai-crontab tick >> ~/.ai-crontab/tick.log 2>&1 && date -Is > ~/.ai-crontab/last-tick
 ```
 
 Any interval works. See [docs/USAGE.md](docs/USAGE.md) for what each half of
