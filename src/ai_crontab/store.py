@@ -254,6 +254,14 @@ class Store:
         ).fetchone()["n"]
 
     def run_history(self, task_id, limit=20):
+        """A task's runs, newest first.
+
+        `limit` is checked rather than passed through because SQLite reads
+        LIMIT -1 as *no limit*: a negative count would quietly return the
+        whole history instead of refusing.
+        """
+        if limit < 1:
+            raise ValueError(f"limit must be at least 1, not {limit}")
         rows = self.conn.execute(
             "SELECT * FROM runs WHERE task_id=? ORDER BY started_at DESC LIMIT ?",
             (task_id, limit),

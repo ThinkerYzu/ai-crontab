@@ -5,7 +5,38 @@ import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+class ConfigError(ValueError):
+    """A config.toml value that would break a run or do damage unnoticed.
+
+    None of these used to be checked here: a quoted number failed later inside
+    the tick, a negative retention deleted the history it exists to keep, and a
+    misspelled key simply did nothing. Naming the file, the key and the
+    accepted values at load time is what keeps them from being silent.
+    """
+
+
+# Integer settings with their allowed range. A maximum of None means no upper
+# bound. Every lower bound is the smallest value that still makes sense:
+# `max_concurrent_runs = 0` would stop every task from ever running, and
+# `retention_days = 0` deletes each run the moment it finishes.
+INT_SETTINGS = {
+    "time_limit_sec": (0, None),
+    "warn_before_sec": (0, None),
+    "grace_sec": (0, None),
+    "max_concurrent_runs": (1, None),
+    "retention_days": (1, None),
+    "prune_every_sec": (0, None),
+    "startup_grace_sec": (0, None),
+    "tick_interval_sec": (1, None),
+    "web_port": (1, 65535),
+}
+
+# Settings that are text: every one must be a nonempty string. `timezone` is
+# checked against the zone database as well.
+STRING_SETTINGS = ("claude_bin", "run_path", "model", "timezone")
 
 
 def utcnow():
@@ -85,7 +116,9 @@ class Config:
         """The zone cron expressions are read in.
 
         Defaults to the machine's local zone, which is what a person means by
-        "08:30" when they write a schedule.
+        "08:30" when they write a schedule. A `timezone` that names no zone is
+        refused by `load` rather than here, so this cannot fail at the point a
+        schedule is being read.
         """
         return ZoneInfo(self.timezone) if self.timezone else datetime.now().astimezone().tzinfo
 
@@ -106,7 +139,8 @@ def load(root=None):
     """Read config.toml, falling back to the defaults for anything absent.
 
     Creates the state directory if it is missing, so every entry point can
-    assume it exists.
+    assume it exists. A key the file does not name keeps its default; a key it
+    does name is checked before it is applied (see `_apply`).
     """
     root = Path(root).expanduser() if root else default_root()
     cfg = Config(root=root)
@@ -114,9 +148,54 @@ def load(root=None):
     if path.exists():
         with open(path, "rb") as f:
             data = tomllib.load(f)
-        for key, value in data.items():
-            if hasattr(cfg, key) and key != "root":
-                setattr(cfg, key, value)
+        _apply(cfg, data, path)
     cfg.root.mkdir(parents=True, exist_ok=True)
     cfg.tasks_dir.mkdir(exist_ok=True)
     return cfg
+
+
+def _apply(cfg, data, path):
+    """Apply the file's keys to the defaults, refusing what would fail later.
+
+    An unknown key is an error rather than something to ignore: a misspelled
+    `max_concurrent_run` reads as a setting that was applied, and the only way
+    its owner finds out is a task that mysteriously keeps running at the
+    default ceiling. `root` is not settable here because the state directory
+    decides where the file was read from.
+    """
+    if "root" in data:
+        raise ConfigError(
+            f"{path}: root cannot be set in the file; "
+            "pass --root or set AI_CRONTAB_ROOT"
+        )
+    known = set(INT_SETTINGS) | set(STRING_SETTINGS)
+    unknown = sorted(set(data) - known)
+    if unknown:
+        raise ConfigError(
+            f"{path}: unknown setting{'s' if len(unknown) > 1 else ''} "
+            f"{', '.join(repr(k) for k in unknown)}; "
+            f"known settings are {', '.join(sorted(known))}"
+        )
+    for key, value in data.items():
+        if key in INT_SETTINGS:
+            low, high = INT_SETTINGS[key]
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ConfigError(
+                    f"{path}: {key} must be an integer, not {value!r}"
+                )
+            if value < low or (high is not None and value > high):
+                allowed = (f"at least {low}" if high is None
+                           else f"between {low} and {high}")
+                raise ConfigError(f"{path}: {key} must be {allowed}, not {value}")
+        elif not isinstance(value, str) or not value.strip():
+            raise ConfigError(
+                f"{path}: {key} must be a nonempty string, not {value!r}"
+            )
+        setattr(cfg, key, value)
+    if cfg.timezone is not None:
+        try:
+            ZoneInfo(cfg.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ConfigError(
+                f"{path}: timezone {cfg.timezone!r} is not a zone this machine knows"
+            ) from None
