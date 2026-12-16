@@ -15,7 +15,14 @@ def main(argv=None):
     does not parse) so that a shell or a cron line can tell.
     """
     args = _parser().parse_args(argv)
-    cfg = config.load(args.root)
+    try:
+        cfg = config.load(args.root)
+    except ValueError as exc:
+        # A bad config.toml is the user's typo, so it gets the same one line
+        # the refusals from core get rather than a traceback out of a tick
+        # that cron would have to mail.
+        print(f"ai-crontab: {exc}", file=sys.stderr)
+        return 1
     with core.open_store(cfg) as store:
         try:
             return args.handler(cfg, store, args) or 0

@@ -5,6 +5,17 @@ Notable changes per release. The version at the top of a section is the one
 
 ## Unreleased
 
+- **Fixed:** `config.toml` is now checked when it is read. A key the file
+  misspells is an error that names the key and the settings that exist,
+  instead of a setting that silently does nothing. A value that cannot work
+  is refused at load with the file, the key and the accepted range: a quoted
+  number (`max_concurrent_runs = "4"`) used to fail later inside the tick,
+  `max_concurrent_runs = 0` silently stopped every task from ever running, a
+  negative `retention_days` deleted the run history on the next prune, and an
+  unknown `timezone` failed at the first schedule lookup rather than at load.
+  `root` is refused with a pointer to `--root`/`AI_CRONTAB_ROOT`. The CLI
+  reports all of these as one line with exit 1.
+
 ## 0.2.0 - 2026-12-16
 
 - **Added:** `time_limit_sec=0` (CLI `--time-limit 0`) allows an unlimited
