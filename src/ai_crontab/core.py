@@ -177,6 +177,43 @@ def read_handoff(cfg, task_id):
     return path.read_text() if path.exists() else None
 
 
+# How far past its expected interval a tick may be before it is called late.
+# Two intervals rather than one: a tick that lands a few seconds after the cron
+# minute is normal, and a health light that cries wolf every other load teaches
+# you to ignore it.
+LATE_AFTER_INTERVALS = 2
+
+
+def health(store, cfg, now=None):
+    """Whether the scheduler itself is alive, and when it last proved it.
+
+    The tick records `last_tick` in the store, so this reads what the scheduler
+    wrote rather than the `last-tick` file the cron line maintains: one source,
+    and it cannot disagree with itself.
+
+    Lateness is a guess, and says so. ai-crontab does not know how often cron
+    runs it, because the user owns that line, so it compares against the
+    configured `tick_interval_sec`. "unknown" is the honest answer before the
+    first tick of a new install, and is not a fault.
+
+    The CLI's `status` and the web interface both report this, so it lives
+    here rather than in either of them: two descriptions of one health light
+    is how the two doors start giving different answers.
+    """
+    raw = store.get_meta("last_tick")
+    last = model.from_iso(raw) if raw else None
+    if last is None:
+        return {"state": "unknown", "last_tick": None, "ago_sec": None}
+    now = now or utcnow()
+    ago = (now - last).total_seconds()
+    late = cfg.tick_interval_sec * LATE_AFTER_INTERVALS
+    return {
+        "state": "late" if ago > late else "ok",
+        "last_tick": last,
+        "ago_sec": int(ago),
+    }
+
+
 def prune(cfg, store, now=None):
     """Delete records past the retention period, and their transcripts.
 

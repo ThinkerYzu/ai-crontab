@@ -5,6 +5,13 @@ Notable changes per release. The version at the top of a section is the one
 
 ## Unreleased
 
+- **Added:** `ai-crontab status` prints the installation in five lines: task
+  counts by state (scheduled, disabled, retired), active runs, unread inbox,
+  scheduler health with the age of the last tick, and the soonest next run.
+  It reads the same helper as the web header (`core.health`), so the two
+  cannot disagree about whether the tick is late; `tick_interval_sec` and
+  `LATE_AFTER_INTERVALS` are unchanged.
+
 - **Fixed:** `config.toml` is now checked when it is read. A key the file
   misspells is an error that names the key and the settings that exist,
   instead of a setting that silently does nothing. A value that cannot work

@@ -439,15 +439,29 @@ place to look when a task did something surprising.
 
 ## Checking a running installation
 
-Three commands answer three different questions, and a fourth says which
-version is answering them:
+`ai-crontab status` answers the whole question in a few lines; the commands
+after it answer one part each, and the last says which build is answering:
 
 ```bash
+ai-crontab status               # tasks, active runs, inbox, scheduler health
 ai-crontab history gtk-triage   # did it run, and how did it end
 ai-crontab notify list          # did it speak, and only when it should have
 cat ~/.ai-crontab/last-tick     # is the scheduler alive
 ai-crontab --version            # which build this is
 ```
+
+```
+$ ai-crontab status
+tasks        4 (2 scheduled, 1 disabled, 1 retired)
+active runs  1
+unread       3
+scheduler    ok  last tick 42s ago (cron every 300s)
+next run     gtk-triage  2026-12-17 08:30 CET
+```
+
+The scheduler line is the same one the web interface's header shows, read
+from `last_tick` in the store and compared against `tick_interval_sec`;
+`no tick recorded yet` before the first tick is normal rather than a fault.
 
 **An empty inbox is the expected result.** A task that files nothing for three
 weeks is working. What is wrong is a gap in the history: a due time with no run

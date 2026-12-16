@@ -18,16 +18,10 @@ from .. import config as config_module
 from .. import core
 from .. import tick as tick_module
 from ..core import TaskNotFound
-from ..model import ACTIVE, OK, ONCE, from_iso, to_iso
+from ..model import ACTIVE, OK, ONCE, to_iso
 from . import transcript as transcript_module
 
 router = APIRouter()
-
-# How far past its expected interval a tick may be before the dashboard calls
-# the scheduler late. Two intervals rather than one: a tick that lands a few
-# seconds after the cron minute is normal, and a health light that cries wolf
-# every other page load teaches you to ignore it.
-LATE_AFTER_INTERVALS = 2
 
 
 @router.get("/script-contract", response_class=HTMLResponse)
@@ -266,28 +260,9 @@ def _resolve(store, ref):
 
 
 def _health(store, cfg):
-    """Whether the scheduler itself is alive, and when it last proved it.
-
-    The tick records `last_tick` in the store, so this reads what the scheduler
-    wrote rather than the `last-tick` file the cron line maintains: one source,
-    and it cannot disagree with itself.
-
-    Lateness is a guess, and says so. ai-crontab does not know how often cron
-    runs it, because the user owns that line, so it compares against the
-    configured `tick_interval_sec`. "unknown" is the honest answer before the
-    first tick of a new install, and is not a fault.
-    """
-    raw = store.get_meta("last_tick")
-    last = from_iso(raw) if raw else None
-    if last is None:
-        return {"state": "unknown", "last_tick": None, "ago_sec": None}
-    ago = (config_module.utcnow() - last).total_seconds()
-    late = cfg.tick_interval_sec * LATE_AFTER_INTERVALS
-    return {
-        "state": "late" if ago > late else "ok",
-        "last_tick": last,
-        "ago_sec": int(ago),
-    }
+    """The scheduler's health, read through the same helper as `ai-crontab
+    status` so the two doors cannot disagree about whether the tick is late."""
+    return core.health(store, cfg)
 
 
 def _task_view(store, cfg, task):

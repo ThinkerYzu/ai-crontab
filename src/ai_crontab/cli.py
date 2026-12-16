@@ -59,6 +59,9 @@ def _parser():
     p.add_argument("task")
     p.set_defaults(handler=_show)
 
+    p = subs.add_parser("status", help="whether the installation is healthy, in one command")
+    p.set_defaults(handler=_status)
+
     p = subs.add_parser("modify", help="change a task")
     p.add_argument("task")
     p.add_argument("--name")
@@ -168,6 +171,49 @@ def _show(cfg, store, args):
         print("script limit 600s")
         print(f"\nscript:\n{task.script}")
     print(f"\nprompt:\n{task.prompt}")
+
+
+def _status(cfg, store, args):
+    """The installation in a few lines: what is scheduled, what is running,
+    what is waiting in the inbox, and whether the tick is being called.
+
+    The same facts the web interface's header carries, for a terminal or a
+    cron mail without a browser. `core.health` is shared with that header, so
+    the two cannot disagree about whether the scheduler is late.
+    """
+    tasks = store.list_tasks()
+    scheduled = [t for t in tasks if t.enabled and t.next_run is not None]
+    retired = [t for t in tasks if t.enabled and t.next_run is None]
+    disabled = sum(1 for t in tasks if not t.enabled)
+    print(f"tasks        {len(tasks)} ({len(scheduled)} scheduled, "
+          f"{disabled} disabled, {len(retired)} retired)")
+    print(f"active runs  {store.count_active_runs()}")
+    print(f"unread       {store.unread_count()}")
+    state = core.health(store, cfg)
+    if state["state"] == "unknown":
+        print("scheduler    no tick recorded yet")
+    else:
+        print(f"scheduler    {state['state']}  last tick {_ago(state['ago_sec'])} ago "
+              f"(cron every {cfg.tick_interval_sec}s)")
+    if scheduled:
+        task = min(scheduled, key=lambda t: t.next_run)
+        when = task.next_run.astimezone(cfg.tz)
+        print(f"next run     {task.name}  {when:%Y-%m-%d %H:%M %Z}")
+
+
+def _ago(seconds):
+    """A duration for a person: seconds under a minute, then the largest unit
+    that keeps the number small. A negative value is a tick stamped in the
+    future, and is shown as one rather than as `-0s`."""
+    if seconds < 0:
+        return f"{seconds}s"
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
 
 
 def _modify(cfg, store, args):
