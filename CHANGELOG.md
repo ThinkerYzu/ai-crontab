@@ -12,6 +12,11 @@ Notable changes per release. The version at the top of a section is the one
   cannot disagree about whether the tick is late; `tick_interval_sec` and
   `LATE_AFTER_INTERVALS` are unchanged.
 
+- **Fixed:** `ai-crontab history -n` requires at least 1. `-n 0` printed "no
+  runs yet" with runs on disk and `-n -1` reached SQLite as `LIMIT -1`, which
+  is every run ever recorded. Both now answer with the usage line and exit 2,
+  and `Store.run_history` refuses the same values for any other caller.
+
 - **Fixed:** `config.toml` is now checked when it is read. A key the file
   misspells is an error that names the key and the settings that exist,
   instead of a setting that silently does nothing. A value that cannot work

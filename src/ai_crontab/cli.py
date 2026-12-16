@@ -31,6 +31,22 @@ def main(argv=None):
             return 1
 
 
+def _limit(text):
+    """A count that selects something, for argparse's `type=`.
+
+    `-n 0` printed "no runs yet" with runs on disk, and `-n -1` reached SQLite
+    as LIMIT -1, which means every run ever recorded rather than the last
+    minus one. Refusing both here answers with the usage line and exit 2.
+    """
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def _parser():
     parser = argparse.ArgumentParser(
         prog="ai-crontab",
@@ -92,7 +108,8 @@ def _parser():
 
     p = subs.add_parser("history", help="recent runs of a task")
     p.add_argument("task")
-    p.add_argument("-n", type=int, default=10)
+    p.add_argument("-n", type=_limit, default=10,
+                   help="how many runs to show (at least 1)")
     p.set_defaults(handler=_history)
 
     p = subs.add_parser("handoff", help="show what a task left for its next run")

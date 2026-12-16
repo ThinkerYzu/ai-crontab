@@ -78,3 +78,44 @@ def test_health_is_ok_until_two_intervals_have_passed(cfg, store):
     assert core.health(store, cfg, now=now)["state"] == "ok"
     store.set_meta("last_tick", (edge - timedelta(seconds=1)).isoformat())
     assert core.health(store, cfg, now=now)["state"] == "late"
+
+
+def test_history_refuses_a_limit_below_one(cfg, store, make_task, capsys):
+    """`-n 0` printed "no runs yet" and `-n -1` became SQLite LIMIT -1, which
+    returns every run ever recorded rather than the last minus one."""
+    task = make_task("quiet")
+    now = config.utcnow()
+    for days in range(3):
+        run_id = store.claim_run(task.id, now - timedelta(days=days))
+        store.finish_run(run_id, "ok", now - timedelta(days=days))
+
+    for bad in ("0", "-1"):
+        try:
+            cli.main(["--root", str(cfg.root), "history", task.name, "-n", bad])
+        except SystemExit as exited:
+            assert exited.code == 2
+        else:
+            raise AssertionError(f"-n {bad} must be refused")
+        assert "must be at least 1" in capsys.readouterr().err
+
+
+def test_history_honours_a_positive_limit(cfg, store, make_task, capsys):
+    task = make_task("quiet")
+    now = config.utcnow()
+    for days in range(3):
+        run_id = store.claim_run(task.id, now - timedelta(days=days))
+        store.finish_run(run_id, "ok", now - timedelta(days=days))
+    assert cli.main(["--root", str(cfg.root), "history", task.name, "-n", "2"]) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert len(lines) == 2
+
+
+def test_the_store_refuses_a_limit_below_one(store, make_task):
+    task = make_task("quiet")
+    for bad in (0, -1):
+        try:
+            store.run_history(task.id, bad)
+        except ValueError as exc:
+            assert "at least 1" in str(exc)
+        else:
+            raise AssertionError(f"limit {bad} must be refused")
